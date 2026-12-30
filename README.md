@@ -1,87 +1,117 @@
-# ATS Engineering Assistant — Prototype
+# Vitech AI Engineering Assistant: first prototype
 
-**[Project report · ATS Engineering Assistant · Historical project research](PROJECT_REPORT.md)**
+The first version of an AI assistant that answers engineering questions from past projects and drafts specifications and quotations. Development continued in [vitech-ai-vps](https://github.com/keerthivasanram/vitech-ai-vps).
 
-Proves the **intelligence layer** of the product: existing extracted engineering
-data → knowledge base → AI that answers engineering questions and generates
-specifications. Extraction (CAD/PDF → JSON) is deliberately faked for the demo by
-starting from already-extracted JSON.
+## The problem
 
-```
-Extracted JSON  ->  Embeddings (local)  ->  Chroma  ->  Retriever
-                                                            |
-                                          Prompt Builder  <-+
-                                                            |
-                                              Local LLM (Ollama)
-                                                            |
-                                                   Intelligent answer
-```
+Before preparing a new offer, an engineer needs to know which past projects are relevant and which values the records really support. Searching old files by hand is slow.
 
-- **Embeddings:** ONNX `all-MiniLM-L6-v2` (local, no PyTorch)
-- **Vector DB:** Chroma (persistent, file-backed)
-- **LLM:** Ollama (`llama3.1:8b` by default) — falls back to a grounded
-  template if Ollama isn't running, so the demo always works
-- **Backend:** FastAPI · **Frontend:** React (Vite)
+## Features
 
-## Run the backend
+- Answers questions from past project records and shows its sources.
+- Remembers the conversation, so follow-up questions work.
+- Drafts a technical specification for review.
+- Estimates a budgetary price from similar past projects and exports a quotation as PDF.
+- Lets users browse project records and upload files.
 
-```bash
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, Vite |
+| Backend | Python, FastAPI, Pydantic, Uvicorn |
+| Search | ChromaDB with all-MiniLM-L6-v2 embeddings (ONNX) |
+| Language model | Ollama, Llama 3.1 8B by default |
+| PDF | fpdf2 |
+| Deployment files | Docker Compose |
+
+## How it works
+
+1. Project records are loaded from JSON in batches by a background job.
+2. The question is analysed for its intent, equipment type and sizes.
+3. ChromaDB returns similar records, and weak matches are filtered out.
+4. Python code calculates the values. The language model writes the explanation. If Ollama is not running, a fixed template is used.
+
+## Design decisions
+
+- **Numbers come from code, not the model,** so a price or dimension is not invented.
+- **Unknown values stay unknown.** They are marked "To Be Determined" instead of guessed.
+- **Prices are scaled from the nearest past project** and shown as a range with a confidence level.
+
+## Run locally
+
+You need Python and Node.js. [Ollama](https://ollama.com) is optional.
+
+**Backend**
+
+```sh
 cd backend
 python -m venv .venv
-.venv\Scripts\activate          # Windows
-# source .venv/bin/activate      # macOS/Linux
+.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-
-python -m app.ingest             # build the vector index from data/sample_documents.json
-uvicorn app.main:app --reload    # http://localhost:8000
+python -m app.ingest
+uvicorn app.main:app --reload
 ```
 
-## Run the frontend
+**Frontend**, in a second terminal
 
-```bash
+```sh
 cd frontend
 npm install
-npm run dev                      # http://localhost:5173
+npm run dev
 ```
 
-## (Optional) Enable the real local LLM
+Open `http://localhost:5173`. To use the language model, run `ollama pull llama3.1:8b` and restart the backend.
 
-```bash
-# install Ollama from https://ollama.com, then:
-ollama pull llama3.1:8b
+## Settings
+
+| Setting | Purpose |
+|---|---|
+| `DATA_SOURCE` | JSON file or folder to load |
+| `CHROMA_DIR` | Where the search index is stored |
+| `TOP_K` | Number of records to retrieve |
+| `OLLAMA_HOST`, `OLLAMA_MODEL` | Language model address and name |
+
+Never commit real keys or passwords.
+
+## Folder structure
+
+| Path | Contents |
+|---|---|
+| `backend/app/main.py` | API routes |
+| `backend/app/retriever.py` | Search |
+| `backend/app/understand.py` | Intent and size extraction |
+| `backend/app/resolver.py` | Builds the specification |
+| `backend/app/pricing.py` | Price estimate |
+| `backend/app/quotation_pdf.py` | Quotation PDF |
+| `frontend/src/` | React interface |
+
+## Main API routes
+
+| Route | Purpose |
+|---|---|
+| `POST /api/ingest` | Start loading records |
+| `GET /api/ingest/{job_id}` | Loading progress |
+| `POST /api/query` | Ask a question |
+| `POST /api/query/stream` | Ask and stream the answer |
+| `POST /api/tools/spec` | Draft a specification |
+| `POST /api/tools/quote` | Draft a quotation |
+| `POST /api/quotation/pdf` | Export a quotation |
+| `GET /api/offers` | List project records |
+
+## Tests
+
+```sh
+cd backend
+python tests_golden.py
 ```
-Restart the backend. Without this, answers come from the grounded fallback.
 
-## Use your real data
+This compares 10 saved cases with the current output to catch unintended changes.
 
-Add per-category offer files under `backend/data/offers/` (one JSON array per
-file). Each record carries `category`, `source_file`, `given_data` (the client
-requirement) and `technical_details` (the engineered answer); see
-`wet_scrubber.json` / `paint_booth.json`. Re-run `python -m app.ingest`. To add a
-new equipment type, add an entry to `CATEGORY_PROFILES` in `app/catalog.py`.
+## Current limits
 
-## Scale / bulk ingestion
+The records were prepared in advance, so reading raw CAD and PDF files is outside this version. Background jobs run inside the API process. Every output is a draft for an engineer to review.
 
-`DATA_SOURCE` can be a single JSON file **or a directory of JSON files** (one
-object or an array per file). Ingestion is **batched** (`BATCH_SIZE`, default
-256) and runs as a **background job** with progress polling — so it handles
-thousands of extracted CAD/PDF documents. There is no "500 file" limit; the
-ceiling is your disk + vector DB, not the code.
+## More information
 
-```bash
-# generate 2500 synthetic records across 50 files, then ingest the folder
-python -m scripts.generate_bulk 2500
-DATA_SOURCE=./data/bulk python -m app.ingest      # ~146s on CPU, batched
-```
-
-Measured: **2500 records ingested in ~146 s on CPU** (the embedding step is the
-bottleneck; a GPU embedding model makes it far faster). For production, swap the
-in-process job runner in `app/jobs.py` for Celery/RQ + Redis — the
-`ingest_source()` call inside stays identical.
-
-## API
-
-- `GET  /api/health` — index size + LLM config
-- `POST /api/ingest` — start batched background ingestion → returns `job_id`
-- `GET  /api/ingest/{job_id}` — poll ingestion progress/status
-- `POST /api/query`  — `{ "question": "..." }` → answer + sources + steps
+- [PROJECT_REPORT.md](PROJECT_REPORT.md)
