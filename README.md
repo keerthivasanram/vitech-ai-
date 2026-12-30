@@ -1,5 +1,7 @@
 # ATS Engineering Assistant — Prototype
 
+**[Project report · ATS Engineering Assistant · Historical project research](PROJECT_REPORT.md)**
+
 Proves the **intelligence layer** of the product: existing extracted engineering
 data → knowledge base → AI that answers engineering questions and generates
 specifications. Extraction (CAD/PDF → JSON) is deliberately faked for the demo by
